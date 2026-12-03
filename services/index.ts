@@ -1,3 +1,4 @@
+import prisma from "@/lib/prisma";
 import { UserRepository } from "@/repositories/user.repository";
 import { UserService } from "./user.service";
 import { CategoryRepository } from "@/repositories/category.repository";
@@ -22,7 +23,7 @@ export const userRepository = new UserRepository();
 export const categoryRepository = new CategoryRepository();
 export const customerRepository = new CustomerRepository();
 export const productRepository = new ProductRepository();
-export const saleRepository = new SaleRepository();
+export const saleRepository = new SaleRepository(prisma);
 export const quoteRepository = new QuoteRepository();
 export const supplierRepository = new SupplierRepository();
 export const purchaseRepository = new PurchaseRepository();
