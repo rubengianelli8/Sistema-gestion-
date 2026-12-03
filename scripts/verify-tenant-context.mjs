@@ -7,7 +7,7 @@ import ts from "typescript";
 import { z } from "zod";
 
 // Same dependency-free verification approach as verify-mysql-baseline.cjs.
-// Compile existing TS in memory. Every runtime import must be explicitly mocked;
+// Compile existing TS in memory. Every runtime import must be explicitly registered;
 // the real auth/Prisma/S3 modules are never loaded and no database is contacted.
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 function load(file, dependencies) {
@@ -24,6 +24,7 @@ function load(file, dependencies) {
   return sandboxModule.exports;
 }
 const defaultModule = value => ({ __esModule: true, default: value });
+const tenantScope = load("lib/tenant-scope.ts", {});
 let checks = 0;
 async function check(label, run) {
   await run();
@@ -48,6 +49,7 @@ function fixture() {
   const tenant = load("lib/tenant-context.ts", {
     "server-only": {}, "@/app/api/auth/[...nextauth]/route": { auth },
     "@/lib/prisma": defaultModule(db),
+    "@/lib/tenant-scope": tenantScope,
   });
   return { state, db, tenant, auth };
 }
@@ -298,21 +300,39 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
     clienteId: 201, metodoPago: "EFECTIVO", validezDias: 15,
     items: [{ productoId: 301, cantidad: 1 }],
     vendedorId: 999, vendedorNombre: "Nombre enviado por navegador",
+    ...(operation === "Sale" && { businessId: 88, branchId: 99 }),
   });
   assert.equal(result.success, true);
   assert.equal(calls.length, 1);
-  const [data, actorId, actorName] = calls[0];
-  assert.equal(data.vendedorId, identity.state.user.id);
-  assert.equal(data.vendedorNombre, identity.state.user.name);
-  assert.equal(actorId, identity.state.user.id);
-  assert.equal(actorName, identity.state.user.name);
-  assert.notEqual(actorName, identity.state.session.user.name);
+  if (operation === "Sale") {
+    assert.equal(calls[0].length, 2);
+    const [scope, data] = calls[0];
+    assert.deepEqual(scope, {
+      userId: identity.state.user.id,
+      userName: identity.state.user.name,
+      businessId: identity.state.user.businessId,
+      branchId: identity.state.branch.id,
+      rol: identity.state.user.rol,
+    });
+    assert.notEqual(scope.userName, identity.state.session.user.name);
+    assert.deepEqual(data, {
+      clienteId: 201, metodoPago: "EFECTIVO",
+      items: [{ productoId: 301, cantidad: 1 }],
+    });
+    assert.equal(lookups.length, 0);
+  } else {
+    const [data, actorId, actorName] = calls[0];
+    assert.equal(data.vendedorId, identity.state.user.id);
+    assert.equal(data.vendedorNombre, identity.state.user.name);
+    assert.equal(actorId, identity.state.user.id);
+    assert.equal(actorName, identity.state.user.name);
+    assert.notEqual(actorName, identity.state.session.user.name);
+    assert.equal(lookups[0].userId, identity.state.user.id);
+    assert.equal(lookups[0].userName, identity.state.user.name);
+    assert.equal(lookups[0].businessId, identity.state.user.businessId);
+  }
   assert.equal(permissions[0].role, identity.state.user.rol);
   assert.equal(permissions[0].permission, operation === "Sale" ? "VENTAS_CREAR" : "PRESUPUESTOS_CREAR");
-  assert.equal(lookups[0].userId, identity.state.user.id);
-  assert.equal(lookups[0].userName, identity.state.user.name);
-  assert.equal(lookups[0].businessId, identity.state.user.businessId);
-  if (operation === "Sale") assert.equal(data.branchId, identity.state.branch.id);
   assert.equal(identity.state.authReads, 1, "Creation must not call auth() independently of the context helper");
   assert.equal(identity.state.userReads, 1, "Creation must use a single revalidated identity");
 });

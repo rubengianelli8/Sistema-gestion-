@@ -1,38 +1,22 @@
 import "server-only";
 
 import type { Session } from "next-auth";
-import type { UserRole } from "@prisma/client";
 import { auth } from "@/app/api/auth/[...nextauth]/route";
 import prisma from "@/lib/prisma";
-
-export interface BusinessContext {
-  readonly userId: number;
-  readonly userName: string;
-  readonly businessId: number;
-  readonly rol: UserRole;
-}
-
-export interface BranchContext extends BusinessContext {
-  readonly branchId: number;
-}
-
-export class TenantError extends Error {}
-
-function isId(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
-export function assertBusinessContext(context: BusinessContext): void {
-  if (!context || !isId(context.businessId) || !isId(context.userId)) {
-    throw new TenantError("No autorizado");
-  }
-}
-
-export function productScope(context: BranchContext) {
-  assertBusinessContext(context);
-  if (!isId(context.branchId)) throw new TenantError("No autorizado");
-  return { businessId: context.businessId, branchId: context.branchId, Branch: { businessId: context.businessId } };
-}
+import {
+  isTenantId as isId,
+  TenantError,
+  type BranchContext,
+  type BusinessContext,
+} from "@/lib/tenant-scope";
+export {
+  assertBusinessContext,
+  productScope,
+  saleScope,
+  TenantError,
+  type BranchContext,
+  type BusinessContext,
+} from "@/lib/tenant-scope";
 
 async function loadBusinessContext(session: Session | null): Promise<BusinessContext> {
   const identity = session?.user;

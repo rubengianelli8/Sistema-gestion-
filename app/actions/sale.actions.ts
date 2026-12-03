@@ -1,7 +1,6 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { auth } from "@/app/api/auth/[...nextauth]/route";
 import { saleService, productService } from "@/services";
 import {
   saleCreateSchema,
@@ -44,52 +43,7 @@ export async function createSaleAction(data: SaleCreateInput) {
 
     const validatedData = saleCreateSchema.parse(data);
 
-    // Obtener información de productos y calcular totales
-    const items = await Promise.all(
-      validatedData.items.map(async (item) => {
-        const product = await productService.getProductById(context, item.productoId);
-
-        if (!product) {
-          throw new Error(`Producto con ID ${item.productoId} no encontrado`);
-        }
-
-        if (product.stock < item.cantidad) {
-          throw new Error(
-            `Stock insuficiente para ${product.nombre}. Stock disponible: ${product.stock}, solicitado: ${item.cantidad}`,
-          );
-        }
-
-        const precioUnitario = product.precio ?? 0;
-        const subtotal = precioUnitario * item.cantidad;
-
-        return {
-          productoId: item.productoId,
-          productoNombre: product.nombre,
-          cantidad: item.cantidad,
-          precioUnitario,
-          subtotal,
-        };
-      }),
-    );
-
-    const total = items.reduce((sum, item) => sum + item.subtotal, 0);
-
-    const saleData = {
-      branchId: context.branchId,
-      clienteId: validatedData.clienteId,
-      vendedorId: context.userId,
-      vendedorNombre: context.userName,
-      total,
-      metodoPago: validatedData.metodoPago,
-      notas: validatedData.notas,
-      items,
-    };
-
-    const sale = await saleService.createSale(
-      saleData,
-      context.userId,
-      context.userName,
-    );
+    const sale = await saleService.createSale(context, validatedData);
 
     return { success: true, data: sale, message: "Venta creada exitosamente" };
   } catch (error) {
@@ -102,33 +56,25 @@ export async function createSaleAction(data: SaleCreateInput) {
 
 export async function getAllSalesAction() {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.VENTAS_VER);
 
-    requirePermission(session.user.rol, Permission.VENTAS_VER);
-
-    const sales = await saleService.getAllSales();
+    const sales = await saleService.getAllSales(context);
     return { success: true, data: sales };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
 
 export async function cancelSaleAction(id: number) {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.VENTAS_ANULAR);
 
-    requirePermission(session.user.rol, Permission.VENTAS_ANULAR);
-
-    const sale = await saleService.cancelSale(id);
+    const sale = await saleService.cancelSale(context, id);
     revalidatePath("/dashboard/ventas");
     revalidatePath("/dashboard/productos");
 
@@ -136,7 +82,7 @@ export async function cancelSaleAction(id: number) {
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
