@@ -1,6 +1,5 @@
 "use server";
 
-import { auth } from "@/app/api/auth/[...nextauth]/route";
 import { quoteService, productService } from "@/services";
 import {
   quoteCreateSchema,
@@ -42,19 +41,13 @@ export async function createQuoteAction(data: QuoteCreateInput) {
 
     const quoteData = {
       clienteId: validatedData.clienteId,
-      vendedorId: context.userId,
-      vendedorNombre: context.userName,
       total,
       validezDias: validatedData.validezDias,
       notas: validatedData.notas,
       items,
     };
 
-    const quote = await quoteService.createQuote(
-      quoteData,
-      context.userId,
-      context.userName,
-    );
+    const quote = await quoteService.createQuote(context, quoteData);
 
     return {
       success: true,
@@ -71,38 +64,30 @@ export async function createQuoteAction(data: QuoteCreateInput) {
 
 export async function getAllQuotesAction() {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.PRESUPUESTOS_VER);
 
-    requirePermission(session.user.rol, Permission.PRESUPUESTOS_VER);
-
-    const quotes = await quoteService.getAllQuotes();
+    const quotes = await quoteService.getAllQuotes(context);
     return { success: true, data: quotes };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
 
 export async function getQuoteByIdAction(id: string) {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.PRESUPUESTOS_VER);
 
-    requirePermission(session.user.rol, Permission.PRESUPUESTOS_VER);
-
-    const quote = await quoteService.getQuoteById(parseInt(id));
+    const quote = await quoteService.getQuoteById(context, parseInt(id, 10));
     return { success: true, data: quote };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }

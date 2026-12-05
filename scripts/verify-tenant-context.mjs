@@ -321,12 +321,23 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
     });
     assert.equal(lookups.length, 0);
   } else {
-    const [data, actorId, actorName] = calls[0];
-    assert.equal(data.vendedorId, identity.state.user.id);
-    assert.equal(data.vendedorNombre, identity.state.user.name);
-    assert.equal(actorId, identity.state.user.id);
-    assert.equal(actorName, identity.state.user.name);
-    assert.notEqual(actorName, identity.state.session.user.name);
+    assert.equal(calls[0].length, 2);
+    const [scope, data] = calls[0];
+    assert.deepEqual(scope, {
+      userId: identity.state.user.id,
+      userName: identity.state.user.name,
+      businessId: identity.state.user.businessId,
+      branchId: identity.state.branch.id,
+      rol: identity.state.user.rol,
+    });
+    assert.notEqual(scope.userName, identity.state.session.user.name);
+    assert.deepEqual(data, {
+      clienteId: 201,
+      total: 0,
+      validezDias: 15,
+      notas: undefined,
+      items: [{ productoId: 301, productoNombre: "Producto", cantidad: 1, precioUnitario: 0, subtotal: 0 }],
+    });
     assert.equal(lookups[0].userId, identity.state.user.id);
     assert.equal(lookups[0].userName, identity.state.user.name);
     assert.equal(lookups[0].businessId, identity.state.user.businessId);

@@ -56,6 +56,7 @@ model Business {
   clients     Client[]
   users       User[]
   products    Product[]       @relation("BusinessProducts")
+  quotes      Quote[]
   suppliers   Supplier[]      @relation("BusinessSuppliers")
   supplierPrices SupplierPrice[] @relation("BusinessSupplierPrices")
   createdAt   DateTime  @default(now())
@@ -74,6 +75,7 @@ model Branch {
   products    Product[] @relation("BranchProducts")
   sales       Sale[]
   purchases   Purchase[]
+  quotes      Quote[]
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @updatedAt
 
@@ -182,6 +184,7 @@ model Client {
   @@index([activo])
   @@unique([businessId, dni])
   @@unique([businessId, email])
+  @@unique([id, businessId])
 }
 
 // Sale Model
@@ -233,6 +236,8 @@ model SaleItem {
 // Quote Model
 model Quote {
   id                  Int         @id @default(autoincrement())
+  businessId          Int
+  branchId            Int
   clienteId           Int
   vendedorId          Int
   total               Float
@@ -244,7 +249,9 @@ model Quote {
   createdAt           DateTime    @default(now())
 
   // Relaciones
-  cliente             Client    @relation(fields: [clienteId], references: [id])
+  business            Business    @relation(fields: [businessId], references: [id])
+  branch              Branch      @relation(fields: [branchId, businessId], references: [id, businessId])
+  cliente             Client      @relation(fields: [clienteId, businessId], references: [id, businessId])
   vendedor            User        @relation(fields: [vendedorId], references: [id])
   items               QuoteItem[]
 
@@ -252,6 +259,7 @@ model Quote {
   @@index([vendedorId])
   @@index([clienteId])
   @@index([estado])
+  @@index([businessId, branchId])
 }
 
 // QuoteItem Model
