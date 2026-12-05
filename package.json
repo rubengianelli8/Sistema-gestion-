@@ -9,6 +9,7 @@
     "lint": "eslint",
     "test:sales:simulated": "tsx --test tests/sales/*.simulated.test.ts",
     "test:sales:mysql": "tsx --test tests/sales/*.mysql.test.ts",
+    "test:quotes:simulated": "tsx --test tests/quotes/*.simulated.test.ts",
     "db:generate": "prisma generate",
     "db:push": "prisma db push",
     "db:migrate": "prisma migrate dev",

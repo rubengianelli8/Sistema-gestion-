@@ -1,8 +1,13 @@
 import prisma from "@/lib/prisma";
+import {
+  productScope,
+  TenantError,
+  type BranchContext,
+} from "@/lib/tenant-scope";
+import type { Prisma, PrismaClient } from "@prisma/client";
 
 export interface CreateQuoteDto {
   clienteId: number;
-  vendedorId: number;
   total: number;
   validezDias: number;
   notas?: string;
@@ -14,58 +19,180 @@ export interface CreateQuoteDto {
   }[];
 }
 
-export class QuoteRepository {
-  private prisma = prisma;
+const quoteListSelect = {
+  id: true,
+  clienteId: true,
+  vendedorId: true,
+  total: true,
+  estado: true,
+  fecha: true,
+} as const;
 
-  async create(data: CreateQuoteDto) {
-    return await this.prisma.quote.create({
-      data: {
-        clienteId: data.clienteId,
-        vendedorId: data.vendedorId,
-        total: data.total,
-        validezDias: data.validezDias,
-        notas: data.notas,
-        items: {
-          create: data.items,
+const quoteDetailSelect = {
+  ...quoteListSelect,
+  validezDias: true,
+  notas: true,
+  items: {
+    select: {
+      productoId: true,
+      cantidad: true,
+      precioUnitario: true,
+      subtotal: true,
+    },
+  },
+} as const;
+
+type QuoteListRow = Prisma.QuoteGetPayload<{ select: typeof quoteListSelect }>;
+type QuoteDetailRow = Prisma.QuoteGetPayload<{ select: typeof quoteDetailSelect }>;
+
+function quoteScope(context: BranchContext) {
+  return {
+    businessId: context.businessId,
+    branchId: context.branchId,
+    branch: { businessId: context.businessId },
+  };
+}
+
+export class QuoteRepository {
+  constructor(private readonly db: PrismaClient = prisma) {}
+
+  async create(context: BranchContext, data: CreateQuoteDto) {
+    const productIds = [...new Set(data.items.map((item) => item.productoId))];
+
+    return this.db.$transaction(async (tx) => {
+      const client = await tx.client.findFirst({
+        where: {
+          id: data.clienteId,
+          businessId: context.businessId,
+          activo: true,
         },
-      },
-      include: {
-        cliente: true,
-        items: {
-          include: {
-            producto: true,
+        select: { id: true },
+      });
+      if (!client) throw new TenantError("Cliente no encontrado o inactivo");
+
+      const products = await tx.product.findMany({
+        where: { id: { in: productIds }, ...productScope(context) },
+        select: { id: true },
+      });
+      if (products.length !== productIds.length) {
+        throw new TenantError("Producto no encontrado");
+      }
+
+      const quote = await tx.quote.create({
+        data: {
+          businessId: context.businessId,
+          branchId: context.branchId,
+          clienteId: client.id,
+          vendedorId: context.userId,
+          total: data.total,
+          validezDias: data.validezDias,
+          notas: data.notas,
+          items: {
+            create: data.items.map(({ productoId, cantidad, precioUnitario, subtotal }) => ({
+              productoId,
+              cantidad,
+              precioUnitario,
+              subtotal,
+            })),
           },
         },
-      },
+        select: quoteDetailSelect,
+      });
+
+      return this.attachDetail(context, quote, tx);
     });
   }
 
-  async findAll() {
-    return await this.prisma.quote.findMany({
-      include: {
-        cliente: true,
-        items: {
-          include: {
-            producto: true,
-          },
-        },
-      },
+  async findAll(context: BranchContext) {
+    const quotes = await this.db.quote.findMany({
+      where: quoteScope(context),
+      select: quoteListSelect,
       orderBy: { fecha: "desc" },
     });
+    return this.attachList(context, quotes);
   }
 
-  async findById(id: number) {
-    return await this.prisma.quote.findUnique({
-      where: { id },
-      include: {
-        cliente: true,
-        vendedor: true,
-        items: {
-          include: {
-            producto: true,
-          },
-        },
-      },
+  async findById(context: BranchContext, id: number) {
+    const quote = await this.db.quote.findFirst({
+      where: { id, ...quoteScope(context) },
+      select: quoteDetailSelect,
     });
+    if (!quote) return null;
+    return this.attachDetail(context, quote);
+  }
+
+  private async attachList(
+    context: BranchContext,
+    quotes: QuoteListRow[],
+    db: Prisma.TransactionClient | PrismaClient = this.db,
+  ) {
+    if (quotes.length === 0) return [];
+    const clientIds = [...new Set(quotes.map((quote) => quote.clienteId))];
+    const sellerIds = [...new Set(quotes.map((quote) => quote.vendedorId))];
+    const [clients, sellers] = await Promise.all([
+      db.client.findMany({
+        where: { id: { in: clientIds }, businessId: context.businessId },
+        select: { id: true, nombre: true },
+      }),
+      db.user.findMany({
+        where: { id: { in: sellerIds }, businessId: context.businessId },
+        select: { id: true, name: true },
+      }),
+    ]);
+    const clientsById = new Map(clients.map((client) => [client.id, client]));
+    const sellersById = new Map(sellers.map((seller) => [seller.id, seller]));
+
+    return quotes.map(({ clienteId, vendedorId, ...quote }) => ({
+      ...quote,
+      cliente: clientsById.get(clienteId)
+        ? { nombre: clientsById.get(clienteId)!.nombre }
+        : null,
+      vendedorNombre: sellersById.get(vendedorId)?.name ?? null,
+    }));
+  }
+
+  private async attachDetail(
+    context: BranchContext,
+    quote: QuoteDetailRow,
+    db: Prisma.TransactionClient | PrismaClient = this.db,
+  ) {
+    const productIds = [...new Set(quote.items.map((item) => item.productoId))];
+    const [client, seller, products] = await Promise.all([
+      db.client.findFirst({
+        where: { id: quote.clienteId, businessId: context.businessId },
+        select: {
+          nombre: true,
+          dni: true,
+          email: true,
+          telefono: true,
+          direccion: true,
+        },
+      }),
+      db.user.findFirst({
+        where: { id: quote.vendedorId, businessId: context.businessId },
+        select: { name: true },
+      }),
+      db.product.findMany({
+        where: { id: { in: productIds }, ...productScope(context) },
+        select: { id: true, nombre: true },
+      }),
+    ]);
+    if (!client) throw new TenantError("Presupuesto no encontrado");
+    const productsById = new Map(products.map((product) => [product.id, product]));
+
+    return {
+      id: quote.id,
+      total: quote.total,
+      estado: quote.estado,
+      fecha: quote.fecha,
+      validezDias: quote.validezDias,
+      notas: quote.notas,
+      cliente: client,
+      vendedorNombre: seller?.name ?? null,
+      items: quote.items.map(({ productoId, ...item }) => ({
+        ...item,
+        productoNombre: productsById.get(productoId)?.nombre ?? null,
+      })),
+    };
   }
 }
