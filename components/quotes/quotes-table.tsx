@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { QuoteForm } from "./quote-form";
 import { getQuoteByIdAction } from "@/app/actions/quote.actions";
@@ -10,25 +10,11 @@ import { useRouter } from "next/navigation";
 
 interface Quote {
   id: number;
-  clienteId: number;
-  vendedorNombre: string;
+  vendedorNombre: string | null;
   total: number;
   estado: string;
-  validezDias: number;
   fecha: Date;
-  cliente: {
-    nombre: string;
-    dni?: string | null;
-    email?: string | null;
-    telefono?: string | null;
-    direccion?: string | null;
-  };
-  items: Array<{
-    productoNombre: string;
-    cantidad: number;
-    precioUnitario: number;
-    subtotal: number;
-  }>;
+  cliente: { nombre: string } | null;
 }
 
 interface QuotesTableProps {
@@ -39,17 +25,23 @@ interface QuotesTableProps {
     nombre: string;
     precio: number;
   }>;
+  canCreate: boolean;
 }
 
 export function QuotesTable({
   quotes: initialQuotes,
   customers,
   products,
+  canCreate,
 }: QuotesTableProps) {
   const router = useRouter();
-  const [quotes] = useState(initialQuotes);
+  const [quotes, setQuotes] = useState(initialQuotes);
   const [formOpen, setFormOpen] = useState(false);
   const [generatingPDF, setGeneratingPDF] = useState<number | null>(null);
+
+  useEffect(() => {
+    setQuotes(initialQuotes);
+  }, [initialQuotes]);
 
   const handleFormSuccess = () => {
     router.refresh();
@@ -75,10 +67,12 @@ export function QuotesTable({
     <>
       <div className="mb-4 flex justify-between items-center">
         <h1 className="text-2xl font-bold">Presupuestos</h1>
-        <Button onClick={() => setFormOpen(true)}>
-          <Plus className="w-4 h-4 mr-2" />
-          Nuevo Presupuesto
-        </Button>
+        {canCreate && (
+          <Button onClick={() => setFormOpen(true)}>
+            <Plus className="w-4 h-4 mr-2" />
+            Nuevo Presupuesto
+          </Button>
+        )}
       </div>
 
       <div className="overflow-x-auto bg-white rounded-lg shadow">
@@ -118,7 +112,7 @@ export function QuotesTable({
                     })}
                   </td>
                   <td className="border border-gray-300 px-4 py-2">
-                    {quote.cliente.nombre}
+                    {quote.cliente?.nombre ?? "Cliente no disponible"}
                   </td>
                   <td className="border border-gray-300 px-4 py-2">
                     {quote.vendedorNombre}
@@ -145,13 +139,15 @@ export function QuotesTable({
         </table>
       </div>
 
-      <QuoteForm
-        open={formOpen}
-        onOpenChange={setFormOpen}
-        customers={customers}
-        products={products}
-        onSuccess={handleFormSuccess}
-      />
+      {canCreate && (
+        <QuoteForm
+          open={formOpen}
+          onOpenChange={setFormOpen}
+          customers={customers}
+          products={products}
+          onSuccess={handleFormSuccess}
+        />
+      )}
     </>
   );
 }

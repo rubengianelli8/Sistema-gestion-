@@ -270,7 +270,6 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
   identity.state.user.id = 29;
   const calls = [];
   const permissions = [];
-  const lookups = [];
   const serviceName = operation.toLowerCase() + "Service";
   const createName = "create" + operation;
   const validationName = operation.toLowerCase();
@@ -284,10 +283,6 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
     "@/lib/tenant-context": identity.tenant,
     "@/services": {
       [serviceName]: { [createName]: async (...args) => { calls.push(args); return { id: 501 }; } },
-      productService: { getProductById: async (scope, id) => {
-        lookups.push(scope);
-        return { id, nombre: "Producto", precio: 10, stock: 5 };
-      } },
     },
     "@/lib/permissions": {
       Permission: { VENTAS_CREAR: "VENTAS_CREAR", PRESUPUESTOS_CREAR: "PRESUPUESTOS_CREAR" },
@@ -298,7 +293,8 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
   });
   const result = await actions[createName + "Action"]({
     clienteId: 201, metodoPago: "EFECTIVO", validezDias: 15,
-    items: [{ productoId: 301, cantidad: 1 }],
+    total: 9999,
+    items: [{ productoId: 301, cantidad: 1, precioUnitario: 9999, subtotal: 9999 }],
     vendedorId: 999, vendedorNombre: "Nombre enviado por navegador",
     ...(operation === "Sale" && { businessId: 88, branchId: 99 }),
   });
@@ -319,7 +315,6 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
       clienteId: 201, metodoPago: "EFECTIVO",
       items: [{ productoId: 301, cantidad: 1 }],
     });
-    assert.equal(lookups.length, 0);
   } else {
     assert.equal(calls[0].length, 2);
     const [scope, data] = calls[0];
@@ -333,14 +328,9 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
     assert.notEqual(scope.userName, identity.state.session.user.name);
     assert.deepEqual(data, {
       clienteId: 201,
-      total: 0,
       validezDias: 15,
-      notas: undefined,
-      items: [{ productoId: 301, productoNombre: "Producto", cantidad: 1, precioUnitario: 0, subtotal: 0 }],
+      items: [{ productoId: 301, cantidad: 1 }],
     });
-    assert.equal(lookups[0].userId, identity.state.user.id);
-    assert.equal(lookups[0].userName, identity.state.user.name);
-    assert.equal(lookups[0].businessId, identity.state.user.businessId);
   }
   assert.equal(permissions[0].role, identity.state.user.rol);
   assert.equal(permissions[0].permission, operation === "Sale" ? "VENTAS_CREAR" : "PRESUPUESTOS_CREAR");
