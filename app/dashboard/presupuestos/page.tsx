@@ -3,7 +3,11 @@ import { getAllQuotesAction } from "@/app/actions/quote.actions";
 import { getAllCustomersAction } from "@/app/actions/customer.actions";
 import { getAllProductsAction } from "@/app/actions/product.actions";
 import { redirect } from "next/navigation";
-import { requirePermission, Permission } from "@/lib/permissions";
+import {
+  hasPermission,
+  requirePermission,
+  Permission,
+} from "@/lib/permissions";
 import { QuotesTable } from "@/components/quotes/quotes-table";
 
 export default async function PresupuestosPage() {
@@ -19,10 +23,19 @@ export default async function PresupuestosPage() {
     redirect("/dashboard");
   }
 
+  const canCreate = hasPermission(
+    session.user.rol,
+    Permission.PRESUPUESTOS_CREAR,
+  );
+
   const [quotesResult, customersResult, productsResult] = await Promise.all([
     getAllQuotesAction(),
-    getAllCustomersAction(),
-    getAllProductsAction(),
+    canCreate
+      ? getAllCustomersAction()
+      : Promise.resolve({ success: true as const, data: [] }),
+    canCreate
+      ? getAllProductsAction()
+      : Promise.resolve({ success: true as const, data: [] }),
   ]);
 
   if (!quotesResult.success) {
@@ -40,7 +53,12 @@ export default async function PresupuestosPage() {
 
   return (
     <div className="p-6">
-      {/* <QuotesTable quotes={quotes} customers={customers} products={products} /> */}
+      <QuotesTable
+        quotes={quotes}
+        customers={customers}
+        products={products}
+        canCreate={canCreate}
+      />
     </div>
   );
 }

@@ -8,15 +8,25 @@ import type { Prisma, PrismaClient } from "@prisma/client";
 
 export interface CreateQuoteDto {
   clienteId: number;
-  total: number;
   validezDias: number;
   notas?: string;
   items: {
     productoId: number;
     cantidad: number;
-    precioUnitario: number;
-    subtotal: number;
   }[];
+}
+
+function aggregateItems(items: CreateQuoteDto["items"]) {
+  const quantities = new Map<number, number>();
+  for (const item of items) {
+    quantities.set(
+      item.productoId,
+      (quantities.get(item.productoId) ?? 0) + item.cantidad,
+    );
+  }
+  return [...quantities.entries()]
+    .map(([productoId, cantidad]) => ({ productoId, cantidad }))
+    .sort((a, b) => a.productoId - b.productoId);
 }
 
 const quoteListSelect = {
@@ -57,7 +67,8 @@ export class QuoteRepository {
   constructor(private readonly db: PrismaClient = prisma) {}
 
   async create(context: BranchContext, data: CreateQuoteDto) {
-    const productIds = [...new Set(data.items.map((item) => item.productoId))];
+    const requestedItems = aggregateItems(data.items);
+    const productIds = requestedItems.map((item) => item.productoId);
 
     return this.db.$transaction(async (tx) => {
       const client = await tx.client.findFirst({
@@ -72,11 +83,22 @@ export class QuoteRepository {
 
       const products = await tx.product.findMany({
         where: { id: { in: productIds }, ...productScope(context) },
-        select: { id: true },
+        select: { id: true, precio: true },
       });
       if (products.length !== productIds.length) {
         throw new TenantError("Producto no encontrado");
       }
+
+      const productsById = new Map(products.map((product) => [product.id, product]));
+      const items = requestedItems.map((item) => {
+        const product = productsById.get(item.productoId)!;
+        return {
+          productoId: product.id,
+          cantidad: item.cantidad,
+          precioUnitario: product.precio,
+          subtotal: product.precio * item.cantidad,
+        };
+      });
 
       const quote = await tx.quote.create({
         data: {
@@ -84,16 +106,11 @@ export class QuoteRepository {
           branchId: context.branchId,
           clienteId: client.id,
           vendedorId: context.userId,
-          total: data.total,
+          total: items.reduce((sum, item) => sum + item.subtotal, 0),
           validezDias: data.validezDias,
           notas: data.notas,
           items: {
-            create: data.items.map(({ productoId, cantidad, precioUnitario, subtotal }) => ({
-              productoId,
-              cantidad,
-              precioUnitario,
-              subtotal,
-            })),
+            create: items,
           },
         },
         select: quoteDetailSelect,

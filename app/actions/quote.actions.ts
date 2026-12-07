@@ -1,6 +1,6 @@
 "use server";
 
-import { quoteService, productService } from "@/services";
+import { quoteService } from "@/services";
 import {
   quoteCreateSchema,
   type QuoteCreateInput,
@@ -15,39 +15,7 @@ export async function createQuoteAction(data: QuoteCreateInput) {
 
     const validatedData = quoteCreateSchema.parse(data);
 
-    // Obtener información de productos y calcular totales
-    const items = await Promise.all(
-      validatedData.items.map(async (item) => {
-        const product = await productService.getProductById(context, item.productoId);
-
-        if (!product) {
-          throw new Error(`Producto con ID ${item.productoId} no encontrado`);
-        }
-
-        const precioUnitario = 0;
-        const subtotal = precioUnitario * item.cantidad;
-
-        return {
-          productoId: item.productoId,
-          productoNombre: product.nombre,
-          cantidad: item.cantidad,
-          precioUnitario,
-          subtotal,
-        };
-      }),
-    );
-
-    const total = items.reduce((sum, item) => sum + item.subtotal, 0);
-
-    const quoteData = {
-      clienteId: validatedData.clienteId,
-      total,
-      validezDias: validatedData.validezDias,
-      notas: validatedData.notas,
-      items,
-    };
-
-    const quote = await quoteService.createQuote(context, quoteData);
+    const quote = await quoteService.createQuote(context, validatedData);
 
     return {
       success: true,

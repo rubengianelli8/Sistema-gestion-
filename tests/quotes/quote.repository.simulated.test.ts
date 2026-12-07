@@ -16,9 +16,8 @@ const otherBusiness = Object.freeze({ ...context, businessId: 2, branchId: 21 })
 
 const input = {
   clienteId: 100,
-  total: 0,
   validezDias: 15,
-  items: [{ productoId: 200, productoNombre: "Producto", cantidad: 2, precioUnitario: 0, subtotal: 0 }],
+  items: [{ productoId: 200, cantidad: 2 }],
 };
 
 function listRow(id: number, clienteId: number, vendedorId: number) {
@@ -144,9 +143,14 @@ test("[simulada] rechaza producto de otro negocio o sucursal antes de guardar", 
   assert.equal(created, false);
 });
 
-test("[simulada] guarda negocio, sucursal y vendedor exclusivamente desde el contexto", async () => {
+test("[simulada] calcula y conserva importes de base sin tocar inventario", async () => {
   let createData: Record<string, unknown> | undefined;
-  const created = detailRow();
+  let inventoryWrites = 0;
+  let catalogPrices = new Map([
+    [200, 10.25],
+    [201, 2.5],
+  ]);
+  let storedQuote: ReturnType<typeof detailRow> | undefined;
   const tx = {
     client: {
       findFirst: async ({ select }: { select: { id?: boolean } }) => select.id
@@ -155,27 +159,74 @@ test("[simulada] guarda negocio, sucursal y vendedor exclusivamente desde el con
     },
     user: { findFirst: async () => ({ name: context.userName }) },
     product: {
-      findMany: async ({ select }: { select: { nombre?: boolean } }) => select.nombre
-        ? [{ id: 200, nombre: "Producto" }]
-        : [{ id: 200 }],
+      findMany: async ({ where, select }: {
+        where: { id: { in: number[] } };
+        select: { nombre?: boolean; precio?: boolean };
+      }) => where.id.in.map((id) => select.precio
+        ? { id, precio: catalogPrices.get(id) }
+        : { id, nombre: `Producto ${id}` }),
+      updateMany: async () => {
+        inventoryWrites++;
+        return { count: 1 };
+      },
     },
     quote: {
       create: async ({ data }: { data: Record<string, unknown> }) => {
         createData = data;
-        return created;
+        const nestedItems = data.items as { create: ReturnType<typeof detailRow>["items"] };
+        storedQuote = {
+          ...detailRow(),
+          total: data.total as number,
+          items: nestedItems.create,
+        };
+        return storedQuote;
       },
     },
   };
-  const db = { $transaction: async (work: (value: typeof tx) => unknown) => work(tx) };
+  const db = {
+    $transaction: async (work: (value: typeof tx) => unknown) => work(tx),
+    quote: { findFirst: async () => storedQuote ?? null },
+    client: tx.client,
+    user: tx.user,
+    product: tx.product,
+  };
   const repository = new QuoteRepository(db as never);
 
-  const quote = await repository.create(context, input);
+  const browserInput = {
+    clienteId: 100,
+    total: 0.01,
+    validezDias: 15,
+    items: [
+      { productoId: 200, cantidad: 2, precioUnitario: 0.01, subtotal: 0.02 },
+      { productoId: 201, cantidad: 3, precioUnitario: 999, subtotal: 2997 },
+    ],
+  };
+  const quote = await repository.create(context, browserInput);
   assert.equal(createData?.businessId, context.businessId);
   assert.equal(createData?.branchId, context.branchId);
   assert.equal(createData?.vendedorId, context.userId);
-  assert.equal(createData?.total, 0);
+  assert.equal(createData?.total, 28);
   assert.deepEqual(createData?.items, {
-    create: [{ productoId: 200, cantidad: 2, precioUnitario: 0, subtotal: 0 }],
+    create: [
+      { productoId: 200, cantidad: 2, precioUnitario: 10.25, subtotal: 20.5 },
+      { productoId: 201, cantidad: 3, precioUnitario: 2.5, subtotal: 7.5 },
+    ],
   });
-  assert.equal(quote.items[0].productoNombre, "Producto");
+  assert.equal(inventoryWrites, 0);
+  assert.equal(quote.items[0].productoNombre, "Producto 200");
+
+  catalogPrices = new Map([
+    [200, 1000],
+    [201, 2000],
+  ]);
+  const persisted = await repository.findById(context, quote.id);
+  assert.equal(persisted?.total, 28);
+  assert.deepEqual(
+    persisted?.items.map(({ precioUnitario, subtotal }) => ({ precioUnitario, subtotal })),
+    [
+      { precioUnitario: 10.25, subtotal: 20.5 },
+      { precioUnitario: 2.5, subtotal: 7.5 },
+    ],
+  );
+  assert.equal(inventoryWrites, 0);
 });

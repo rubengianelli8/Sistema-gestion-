@@ -14,7 +14,9 @@ export interface QuotePDFData {
   total: number;
   validezDias: number;
   notas?: string | null;
+  vendedorNombre?: string | null;
   items: Array<{
+    productoNombre: string | null;
     cantidad: number;
     precioUnitario: number;
     subtotal: number;
@@ -92,7 +94,7 @@ export function generateQuotePDF(quote: QuotePDFData) {
     startY: yPosition,
     head: [["Producto", "Cantidad", "Precio Unit.", "Subtotal"]],
     body: quote.items.map((item) => [
-      "NOMBRE DE PRODUCTO HARDCODEADO",
+      item.productoNombre ?? "Producto no disponible",
       item.cantidad.toString(),
       `$${item.precioUnitario.toFixed(2)}`,
       `$${item.subtotal.toFixed(2)}`,
@@ -143,7 +145,7 @@ export function generateQuotePDF(quote: QuotePDFData) {
   // Vendedor
   doc.setFontSize(9);
   doc.text(
-    `Vendedor: NOMBRE DE VENDEDOR HARDCODEADO`,
+    `Vendedor: ${quote.vendedorNombre ?? "No disponible"}`,
     pageWidth / 2,
     pageHeight - 20,
     { align: "center" },
