@@ -50,6 +50,27 @@ const saleSelect = {
   },
 } as const;
 
+export async function decrementSaleStock(
+  tx: Prisma.TransactionClient,
+  context: BranchContext,
+  items: RequestedItem[],
+  productsById: ReadonlyMap<number, { nombre: string }>,
+) {
+  for (const item of items) {
+    const result = await tx.product.updateMany({
+      where: {
+        id: item.productoId,
+        ...productScope(context),
+        stock: { gte: item.cantidad },
+      },
+      data: { stock: { decrement: item.cantidad } },
+    });
+    if (result.count !== 1) {
+      throw new TenantError(`Stock insuficiente para ${productsById.get(item.productoId)!.nombre}`);
+    }
+  }
+}
+
 export class SaleRepository {
   constructor(private readonly db: PrismaClient) {}
 
@@ -97,20 +118,7 @@ export class SaleRepository {
         };
       });
 
-      for (const item of items) {
-        const result = await tx.product.updateMany({
-          where: {
-            id: item.productoId,
-            ...productScope(context),
-            stock: { gte: item.cantidad },
-          },
-          data: { stock: { decrement: item.cantidad } },
-        });
-        if (result.count !== 1) {
-          const product = productsById.get(item.productoId)!;
-          throw new TenantError(`Stock insuficiente para ${product.nombre}`);
-        }
-      }
+      await decrementSaleStock(tx, context, items, productsById);
 
       const sale = await tx.sale.create({
         data: {

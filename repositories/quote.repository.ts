@@ -1,10 +1,14 @@
 import prisma from "@/lib/prisma";
+import { decrementSaleStock } from "@/repositories/sale.repository";
 import {
   productScope,
   TenantError,
   type BranchContext,
 } from "@/lib/tenant-scope";
-import type { Prisma, PrismaClient } from "@prisma/client";
+import { QuoteStatus, type PaymentMethod, type Prisma, type PrismaClient } from "@prisma/client";
+
+const convertibleStatuses = [QuoteStatus.PENDIENTE, QuoteStatus.APROBADO];
+const dayInMilliseconds = 24 * 60 * 60 * 1000;
 
 export interface CreateQuoteDto {
   clienteId: number;
@@ -35,6 +39,7 @@ const quoteListSelect = {
   vendedorId: true,
   total: true,
   estado: true,
+  convertidoAVentaId: true,
   fecha: true,
 } as const;
 
@@ -127,6 +132,77 @@ export class QuoteRepository {
       orderBy: { fecha: "desc" },
     });
     return this.attachList(context, quotes);
+  }
+
+  async convertToSale(context: BranchContext, id: number, metodoPago: PaymentMethod) {
+    const where = { id, ...quoteScope(context) };
+    return this.db.$transaction(async (tx) => {
+      const quote = await tx.quote.findFirst({ where, select: quoteDetailSelect });
+      if (!quote) throw new TenantError("Presupuesto no encontrado");
+      if (quote.convertidoAVentaId !== null || quote.estado === QuoteStatus.CONVERTIDO) {
+        throw new TenantError("El presupuesto ya fue convertido en venta");
+      }
+      if (quote.estado === QuoteStatus.RECHAZADO) {
+        throw new TenantError("El presupuesto está rechazado");
+      }
+
+      const earliestValidDate = new Date(Date.now() - quote.validezDias * dayInMilliseconds);
+      if (quote.fecha <= earliestValidDate) throw new TenantError("El presupuesto está vencido");
+      if (quote.items.length === 0 || quote.items.some(({ cantidad }) => cantidad <= 0)) {
+        throw new TenantError("El presupuesto no tiene cantidades válidas para vender");
+      }
+
+      const claimed = await tx.quote.updateMany({
+        where: {
+          ...where,
+          estado: { in: convertibleStatuses },
+          convertidoAVentaId: null,
+          validezDias: quote.validezDias,
+          fecha: { gt: earliestValidDate },
+        },
+        data: { estado: QuoteStatus.CONVERTIDO },
+      });
+      if (claimed.count !== 1) {
+        throw new TenantError("El presupuesto ya fue convertido o cambió de estado. Actualizá el listado.");
+      }
+
+      const client = await tx.client.findFirst({
+        where: { id: quote.clienteId, businessId: context.businessId, activo: true },
+        select: { id: true },
+      });
+      if (!client) throw new TenantError("Cliente no encontrado o inactivo");
+
+      const quantities = aggregateItems(quote.items);
+      const products = await tx.product.findMany({
+        where: { id: { in: quantities.map(({ productoId }) => productoId) }, ...productScope(context) },
+        select: { id: true, nombre: true },
+      });
+      if (products.length !== quantities.length) throw new TenantError("Producto no encontrado en la sucursal");
+      await decrementSaleStock(tx, context, quantities, new Map(products.map((product) => [product.id, product])));
+
+      const sale = await tx.sale.create({
+        data: {
+          clienteId: client.id,
+          vendedorId: context.userId,
+          branchId: context.branchId,
+          metodoPago,
+          notas: quote.notas,
+          total: quote.total,
+          items: {
+            create: quote.items.map((item) => ({
+              ...item,
+              porcentajeGanancia: 0,
+              ganancia_neta: 0,
+              porcentajeDescuento: 0,
+            })),
+          },
+        },
+        select: { id: true },
+      });
+
+      await tx.quote.update({ where, data: { convertidoAVentaId: sale.id }, select: { id: true } });
+      return sale;
+    });
   }
 
   async findById(context: BranchContext, id: number) {
