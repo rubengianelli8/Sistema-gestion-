@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { QuoteForm } from "./quote-form";
+import { QuoteConversionDialog } from "./quote-conversion-dialog";
 import { getQuoteByIdAction } from "@/app/actions/quote.actions";
 import { generateQuotePDF } from "@/lib/utils/pdf-generator";
 import { Plus, FileDown } from "lucide-react";
@@ -13,6 +14,7 @@ interface Quote {
   vendedorNombre: string | null;
   total: number;
   estado: string;
+  convertidoAVentaId: number | null;
   fecha: Date;
   cliente: { nombre: string } | null;
 }
@@ -26,6 +28,7 @@ interface QuotesTableProps {
     precio: number;
   }>;
   canCreate: boolean;
+  canConvert: boolean;
 }
 
 export function QuotesTable({
@@ -33,17 +36,29 @@ export function QuotesTable({
   customers,
   products,
   canCreate,
+  canConvert,
 }: QuotesTableProps) {
   const router = useRouter();
   const [quotes, setQuotes] = useState(initialQuotes);
   const [formOpen, setFormOpen] = useState(false);
   const [generatingPDF, setGeneratingPDF] = useState<number | null>(null);
+  const [convertingQuoteId, setConvertingQuoteId] = useState<number | null>(null);
+  const [createdSaleId, setCreatedSaleId] = useState<number | null>(null);
 
   useEffect(() => {
     setQuotes(initialQuotes);
   }, [initialQuotes]);
 
   const handleFormSuccess = () => {
+    router.refresh();
+  };
+
+  const handleConversionSuccess = (quoteId: number, saleId: number) => {
+    setQuotes((current) => current.map((quote) => quote.id === quoteId
+      ? { ...quote, estado: "CONVERTIDO", convertidoAVentaId: saleId }
+      : quote));
+    setConvertingQuoteId(null);
+    setCreatedSaleId(saleId);
     router.refresh();
   };
 
@@ -75,6 +90,9 @@ export function QuotesTable({
         )}
       </div>
 
+      {createdSaleId !== null && (
+        <p role="status" className="mb-4 text-green-700">Venta #{createdSaleId} creada correctamente.</p>
+      )}
       <div className="overflow-x-auto bg-white rounded-lg shadow">
         <table className="min-w-full border-collapse">
           <thead>
@@ -117,7 +135,10 @@ export function QuotesTable({
                   <td className="border border-gray-300 px-4 py-2">
                     {quote.vendedorNombre}
                   </td>
-                  <td className="border border-gray-300 px-4 py-2">{quote.estado}</td>
+                  <td className="border border-gray-300 px-4 py-2">
+                    {quote.estado}
+                    {quote.convertidoAVentaId !== null && <div>Venta #{quote.convertidoAVentaId}</div>}
+                  </td>
                   <td className="border border-gray-300 px-4 py-2 font-semibold">
                     ${quote.total.toFixed(2)}
                   </td>
@@ -131,6 +152,16 @@ export function QuotesTable({
                       <FileDown className="w-4 h-4 mr-2" />
                       {generatingPDF === quote.id ? "Generando..." : "PDF"}
                     </Button>
+                    {canConvert && quote.convertidoAVentaId === null &&
+                      (quote.estado === "PENDIENTE" || quote.estado === "APROBADO") && (
+                      <Button
+                        className="ml-2"
+                        size="sm"
+                        onClick={() => setConvertingQuoteId(quote.id)}
+                      >
+                        Convertir en venta
+                      </Button>
+                    )}
                   </td>
                 </tr>
               ))
@@ -139,6 +170,14 @@ export function QuotesTable({
         </table>
       </div>
 
+      {canConvert && convertingQuoteId !== null && (
+        <QuoteConversionDialog
+          key={convertingQuoteId}
+          quoteId={convertingQuoteId}
+          onClose={() => setConvertingQuoteId(null)}
+          onSuccess={(saleId) => handleConversionSuccess(convertingQuoteId, saleId)}
+        />
+      )}
       {canCreate && (
         <QuoteForm
           open={formOpen}

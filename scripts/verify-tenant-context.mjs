@@ -279,8 +279,10 @@ for (const operation of ["Sale", "Quote"]) await check(`${operation} creation us
   };
   const schemas = load(`lib/validations/${validationName}.schema.ts`, validationDependencies);
   const actions = load(`app/actions/${validationName}.actions.ts`, {
+    "@prisma/client": { PaymentMethod: { EFECTIVO: "EFECTIVO" } },
     "@/app/api/auth/[...nextauth]/route": { auth: identity.auth },
     "@/lib/tenant-context": identity.tenant,
+    "@/lib/tenant-scope": tenantScope,
     "@/services": {
       [serviceName]: { [createName]: async (...args) => { calls.push(args); return { id: 501 }; } },
     },

@@ -58,6 +58,7 @@ export default async function PresupuestosPage() {
         customers={customers}
         products={products}
         canCreate={canCreate}
+        canConvert={quotesResult.canConvert ?? false}
       />
     </div>
   );

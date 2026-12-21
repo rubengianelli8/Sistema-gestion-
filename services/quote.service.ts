@@ -1,4 +1,5 @@
 import type { BranchContext } from "@/lib/tenant-context";
+import type { PaymentMethod } from "@prisma/client";
 import {
   QuoteRepository,
   type CreateQuoteDto,
@@ -13,6 +14,10 @@ export class QuoteService {
 
   async getAllQuotes(context: BranchContext) {
     return this.repository.findAll(context);
+  }
+
+  async convertToSale(context: BranchContext, id: number, paymentMethod: PaymentMethod) {
+    return this.repository.convertToSale(context, id, paymentMethod);
   }
 
   async getQuoteById(context: BranchContext, id: number) {
