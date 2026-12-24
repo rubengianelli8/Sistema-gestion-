@@ -1,4 +1,5 @@
 import { DashboardRepository } from "@/repositories/dashboard.repository";
+import type { BranchContext } from "@/lib/tenant-scope";
 
 export type DashboardDailyPoint = {
   label: string;
@@ -76,13 +77,14 @@ export class DashboardService {
   constructor(private repository: DashboardRepository) {}
 
   async getCurrentMonthStats(
+    context: BranchContext,
     reference = new Date(),
   ): Promise<DashboardMonthlyStats> {
     const { start, end, daysInMonth, year, month } = getMonthBounds(reference);
 
     const [sales, clients] = await Promise.all([
-      this.repository.getSalesInMonth(start, end),
-      this.repository.getNewClientsInMonth(start, end),
+      this.repository.getSalesInMonth(context, start, end),
+      this.repository.getNewClientsInMonth(context, start, end),
     ]);
 
     const salesCountDaily = aggregateByDay(

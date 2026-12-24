@@ -1,6 +1,6 @@
 "use server";
 
-import { auth } from "@/app/api/auth/[...nextauth]/route";
+import { requireBranchContext } from "@/lib/tenant-context";
 import { dashboardService } from "@/services";
 import type { DashboardMonthlyStats } from "@/services/dashboard.service";
 
@@ -10,12 +10,8 @@ export async function getDashboardStatsAction(): Promise<{
   error?: string;
 }> {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
-
-    const data = await dashboardService.getCurrentMonthStats();
+    const context = await requireBranchContext();
+    const data = await dashboardService.getCurrentMonthStats(context);
     return { success: true, data };
   } catch (error) {
     return {

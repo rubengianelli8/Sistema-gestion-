@@ -27,7 +27,7 @@ export const saleRepository = new SaleRepository(prisma);
 export const quoteRepository = new QuoteRepository(prisma);
 export const supplierRepository = new SupplierRepository();
 export const purchaseRepository = new PurchaseRepository();
-export const dashboardRepository = new DashboardRepository();
+export const dashboardRepository = new DashboardRepository(prisma);
 
 // Services
 export const userService = new UserService(userRepository);
