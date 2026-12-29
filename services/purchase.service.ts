@@ -1,8 +1,7 @@
-import { PurchaseRepository } from "@/repositories/purchase.repository";
+import type { PurchaseRepository } from "@/repositories/purchase.repository";
 import prisma from "@/lib/prisma";
 import type { PurchaseCreateInput } from "@/lib/validations/purchase.schema";
-import { PurchaseStatus } from "@prisma/client";
-import { productScope, TenantError, type BranchContext } from "@/lib/tenant-context";
+import { productScope, TenantError, type BranchContext } from "@/lib/tenant-scope";
 
 export class PurchaseService {
   constructor(private readonly repository: PurchaseRepository) {}
@@ -12,40 +11,36 @@ export class PurchaseService {
     context: BranchContext,
   ) {
     const scope = productScope(context);
-    const branchId = context.branchId;
-    const supplier = await prisma.supplier.findFirst({
-      where: { id: data.proveedorId, businessId: context.businessId },
-    });
-    if (!supplier) {
-      throw new TenantError("Proveedor no encontrado");
-    }
 
-    const products = await prisma.product.findMany({
-      where: { id: { in: data.items.map((i) => i.productoId) }, ...scope },
-    });
-    const byId = new Map(products.map((p) => [p.id, p]));
-
-    for (const item of data.items) {
-      const product = byId.get(item.productoId);
-      if (!product) {
-        throw new TenantError("Producto no encontrado");
+    return prisma.$transaction(async (tx) => {
+      const supplier = await tx.supplier.findFirst({
+        where: { id: data.proveedorId, businessId: context.businessId },
+        select: { id: true },
+      });
+      if (!supplier) {
+        throw new TenantError("Proveedor no encontrado");
       }
-    }
 
-    const itemsWithSubtotal = data.items.map((i) => ({
-      productoId: i.productoId,
-      productoNombre: byId.get(i.productoId)!.nombre,
-      cantidad: i.cantidad,
-      precioUnitario: i.precioUnitario,
-      subtotal: i.precioUnitario * i.cantidad,
-    }));
-    const total = itemsWithSubtotal.reduce((s, i) => s + i.subtotal, 0);
+      const products = await tx.product.findMany({
+        where: { id: { in: data.items.map((item) => item.productoId) }, ...scope },
+        select: { id: true, nombre: true },
+      });
+      const byId = new Map(products.map((product) => [product.id, product]));
+      const itemsWithSubtotal = data.items.map((item) => {
+        const product = byId.get(item.productoId);
+        if (!product) throw new TenantError("Producto no encontrado");
+        return {
+          ...item,
+          productoNombre: product.nombre,
+          subtotal: item.precioUnitario * item.cantidad,
+        };
+      });
+      const total = itemsWithSubtotal.reduce((sum, item) => sum + item.subtotal, 0);
 
-    return await prisma.$transaction(async (tx) => {
       const purchase = await this.repository.create(
         {
           proveedorId: data.proveedorId,
-          branchId,
+          branchId: context.branchId,
           total,
           numeroFactura: data.numeroFactura,
           notas: data.notas,
@@ -81,53 +76,17 @@ export class PurchaseService {
     });
   }
 
-  async getAllPurchases() {
-    return await this.repository.findAll();
+  async getAllPurchases(context: BranchContext) {
+    return this.repository.findAll(context);
   }
 
-  async getPurchaseById(id: number) {
-    const purchase = await this.repository.findById(id);
-    if (!purchase) {
-      throw new Error("Compra no encontrada");
-    }
+  async getPurchaseById(id: number, context: BranchContext) {
+    const purchase = await this.repository.findById(id, context);
+    if (!purchase) throw new TenantError("Compra no encontrada");
     return purchase;
   }
 
-  async cancelPurchase(id: number, branchId: number) {
-    return await prisma.$transaction(async (tx) => {
-      const purchase = await tx.purchase.findUnique({
-        where: { id },
-        include: { items: true },
-      });
-      if (!purchase) {
-        throw new Error("Compra no encontrada");
-      }
-      if (purchase.branchId !== branchId) {
-        throw new Error("La compra no pertenece a la sucursal actual");
-      }
-      if (purchase.estado === PurchaseStatus.CANCELADA) {
-        throw new Error("La compra ya está anulada");
-      }
-
-      for (const item of purchase.items) {
-        const product = await tx.product.findUnique({
-          where: { id: item.productoId },
-        });
-        if (!product) {
-          throw new Error(`Producto ${item.productoId} no encontrado`);
-        }
-        if (product.stock < item.cantidad) {
-          throw new Error(
-            `No se puede anular: stock insuficiente para el producto "${product.nombre}"`,
-          );
-        }
-        await tx.product.update({
-          where: { id: item.productoId },
-          data: { stock: { decrement: item.cantidad } },
-        });
-      }
-
-      return await this.repository.updateStatus(id, PurchaseStatus.CANCELADA, tx);
-    });
+  async cancelPurchase(id: number, context: BranchContext) {
+    return this.repository.cancel(id, context);
   }
 }

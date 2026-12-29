@@ -248,13 +248,24 @@ await check("product price writer takes tenant from context, ignoring injected b
 });
 await check("purchase validates suppliers and writes prices using the same business", async () => {
   f.db.$transaction = async run => run(f.db);
-  const PurchaseService = load("services/purchase.service.ts", { ...dependencies, "@/repositories/purchase.repository": {}, "@prisma/client": { PurchaseStatus: { CANCELADA: "CANCELADA" } } }).PurchaseService;
-  const service = new PurchaseService({ create: async data => ({ id: 901, ...data }) });
+  const PurchaseService = load("services/purchase.service.ts", { ...dependencies, "@/lib/tenant-scope": tenantScope }).PurchaseService;
+  const created = [];
+  const service = new PurchaseService({ create: async data => {
+    created.push(data);
+    return { id: 901, ...data };
+  } });
   const purchase = { proveedorId: 402, items: [{ productoId: 301, cantidad: 2, precioUnitario: 12 }] };
   const before = writes.length;
   await assert.rejects(() => service.createPurchase(purchase, context), /Proveedor no encontrado/);
+  await assert.rejects(() => service.createPurchase({
+    ...purchase,
+    proveedorId: 401,
+    items: [...purchase.items, { ...purchase.items[0], productoId: 302 }],
+  }, context), /Producto no encontrado/);
   assert.equal(writes.length, before);
+  assert.equal(created.length, 0);
   await service.createPurchase({ ...purchase, proveedorId: 401 }, context);
+  assert.equal(created[0].branchId, context.branchId);
   assert.equal(priceWrites.at(-1).create.businessId, 23);
   assert.deepEqual(priceWrites.at(-1).where.businessId_productoId_proveedorId, { businessId: 23, productoId: 301, proveedorId: 401 });
 });

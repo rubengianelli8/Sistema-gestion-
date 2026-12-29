@@ -30,7 +30,7 @@ export function CancelPurchaseButton({
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [loading, setLoading] = useState(false);
 
-  if (!canAnular || estado === PurchaseStatus.CANCELADA) {
+  if (!canAnular || estado !== PurchaseStatus.RECIBIDA) {
     return null;
   }
 

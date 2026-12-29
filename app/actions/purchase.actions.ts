@@ -1,6 +1,5 @@
 "use server";
 
-import { auth } from "@/app/api/auth/[...nextauth]/route";
 import { purchaseService, productService } from "@/services";
 import { requirePermission, Permission } from "@/lib/permissions";
 import {
@@ -9,13 +8,19 @@ import {
 } from "@/lib/validations/purchase.schema";
 import { revalidatePath } from "next/cache";
 import { requireBranchContext, tenantActionError } from "@/lib/tenant-context";
+import { TenantError } from "@/lib/tenant-scope";
+
+function parsePurchaseId(id: string) {
+  if (typeof id !== "string" || !/^[1-9]\d*$/.test(id)) {
+    throw new TenantError("Compra no encontrada");
+  }
+  return Number(id);
+}
 
 export async function createPurchaseAction(data: PurchaseCreateInput) {
   try {
     const context = await requireBranchContext();
-
     requirePermission(context.rol, Permission.COMPRAS_CREAR);
-
 
     const parsed = purchaseCreateSchema.parse(data);
     const purchase = await purchaseService.createPurchase(
@@ -38,9 +43,7 @@ export async function createPurchaseAction(data: PurchaseCreateInput) {
 export async function getProductsForPurchaseAction() {
   try {
     const context = await requireBranchContext();
-
     requirePermission(context.rol, Permission.COMPRAS_CREAR);
-
 
     const products = await productService.getAllProducts(context);
     const data = products.map((p) => ({
@@ -62,71 +65,42 @@ export async function getProductsForPurchaseAction() {
 
 export async function getAllPurchasesAction() {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.COMPRAS_VER);
 
-    requirePermission(session.user.rol, Permission.COMPRAS_VER);
-
-    const purchases = await purchaseService.getAllPurchases();
-    const branchId = session.user.branchId;
-    const data =
-      branchId != null
-        ? purchases.filter((p) => p.branchId === branchId)
-        : purchases;
+    const data = await purchaseService.getAllPurchases(context);
 
     return { success: true, data };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
 
 export async function getPurchaseByIdAction(id: string) {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.COMPRAS_VER);
 
-    requirePermission(session.user.rol, Permission.COMPRAS_VER);
-
-    const purchase = await purchaseService.getPurchaseById(parseInt(id, 10));
-    const branchId = session.user.branchId;
-    if (branchId != null && purchase.branchId !== branchId) {
-      return { success: false, error: "Compra no encontrada" };
-    }
+    const purchase = await purchaseService.getPurchaseById(parsePurchaseId(id), context);
 
     return { success: true, data: purchase };
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
 
 export async function cancelPurchaseAction(id: string) {
   try {
-    const session = await auth();
-    if (!session?.user) {
-      return { success: false, error: "No autorizado" };
-    }
+    const context = await requireBranchContext();
+    requirePermission(context.rol, Permission.COMPRAS_ANULAR);
 
-    requirePermission(session.user.rol, Permission.COMPRAS_ANULAR);
-
-    const branchId = session.user.branchId;
-    if (!branchId) {
-      return { success: false, error: "No se encontró la sucursal del usuario" };
-    }
-
-    const purchase = await purchaseService.cancelPurchase(
-      parseInt(id, 10),
-      branchId,
-    );
+    const purchase = await purchaseService.cancelPurchase(parsePurchaseId(id), context);
 
     revalidatePath("/dashboard/compras");
     revalidatePath("/dashboard/productos");
@@ -135,7 +109,7 @@ export async function cancelPurchaseAction(id: string) {
   } catch (error) {
     return {
       success: false,
-      error: error instanceof Error ? error.message : "Error desconocido",
+      error: tenantActionError(error),
     };
   }
 }
