@@ -1,6 +1,28 @@
 import prisma from "@/lib/prisma";
-import type { Prisma } from "@prisma/client";
+import type { Prisma, PrismaClient } from "@prisma/client";
 import { PurchaseStatus } from "@prisma/client";
+
+import {
+  isTenantId,
+  productScope,
+  TenantError,
+  type BranchContext,
+} from "@/lib/tenant-scope";
+
+function purchaseScope(context: BranchContext) {
+  const product = productScope(context);
+  return {
+    branchId: product.branchId,
+    Branch: product.Branch,
+    proveedor: { businessId: product.businessId },
+    items: { every: { producto: product } },
+  };
+}
+
+const relations = {
+  proveedor: true,
+  items: { include: { producto: true } },
+} as const;
 
 export interface CreatePurchaseItemDto {
   productoId: number;
@@ -20,7 +42,7 @@ export interface CreatePurchaseDto {
 }
 
 export class PurchaseRepository {
-  private prisma = prisma;
+  constructor(private readonly db: PrismaClient = prisma) {}
 
   async create(data: CreatePurchaseDto, tx: Prisma.TransactionClient) {
     return await tx.purchase.create({
@@ -42,62 +64,68 @@ export class PurchaseRepository {
           })),
         },
       },
-      include: {
-        proveedor: true,
-        items: {
-          include: {
-            producto: true,
-          },
-        },
-      },
+      include: relations,
     });
   }
 
-  async findAll() {
-    return await this.prisma.purchase.findMany({
-      include: {
-        proveedor: true,
-        items: {
-          include: {
-            producto: true,
-          },
-        },
-      },
+  async findAll(context: BranchContext) {
+    return this.db.purchase.findMany({
+      where: purchaseScope(context),
+      include: relations,
       orderBy: { fecha: "desc" },
     });
   }
 
-  async findById(id: number) {
-    return await this.prisma.purchase.findUnique({
-      where: { id },
-      include: {
-        proveedor: true,
-        items: {
-          include: {
-            producto: true,
-          },
-        },
-      },
+  async findById(id: number, context: BranchContext) {
+    if (!isTenantId(id)) throw new TenantError("Compra no encontrada");
+    return this.db.purchase.findFirst({
+      where: { id, ...purchaseScope(context) },
+      include: relations,
     });
   }
 
-  async updateStatus(
-    id: number,
-    estado: PurchaseStatus,
-    tx?: Prisma.TransactionClient,
-  ) {
-    const client = tx ?? this.prisma;
-    return await client.purchase.update({
-      where: { id },
-      data: { estado },
-      include: {
-        proveedor: true,
-        items: {
-          include: {
-            producto: true,
+  async cancel(id: number, context: BranchContext) {
+    if (!isTenantId(id)) throw new TenantError("Compra no encontrada");
+    const where = { id, ...purchaseScope(context) };
+    const scope = productScope(context);
+
+    return this.db.$transaction(async (tx) => {
+      // Solo quien logra la transición puede revertir el ingreso de stock.
+      const changed = await tx.purchase.updateMany({
+        where: { ...where, estado: PurchaseStatus.RECIBIDA },
+        data: { estado: PurchaseStatus.CANCELADA },
+      });
+      const purchase = await tx.purchase.findFirst({
+        where,
+        select: {
+          estado: true,
+          items: {
+            select: { productoId: true, productoNombre: true, cantidad: true },
+            orderBy: { productoId: "asc" },
           },
         },
-      },
+      });
+      if (!purchase) throw new TenantError("Compra no encontrada");
+      if (changed.count !== 1) {
+        throw new TenantError(
+          purchase.estado === PurchaseStatus.CANCELADA
+            ? "La compra ya está anulada"
+            : "Solo se pueden anular compras recibidas",
+        );
+      }
+
+      for (const item of purchase.items) {
+        const result = await tx.product.updateMany({
+          where: { id: item.productoId, ...scope, stock: { gte: item.cantidad } },
+          data: { stock: { decrement: item.cantidad } },
+        });
+        if (result.count !== 1) {
+          throw new TenantError(
+            `No se puede anular: stock insuficiente para el producto "${item.productoNombre}"`,
+          );
+        }
+      }
+      return tx.purchase.findFirstOrThrow({ where, include: relations });
     });
   }
 }
